@@ -6,7 +6,9 @@ const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
 const { GAMES, RANK_POINTS } = require('./public/shared/games-meta.js');
-const QUIZ = require('./quiz-data.js');
+const { TOPICS, QUESTIONS: QUIZ } = require('./quiz-data.js');
+const TOPIC_IDS = TOPICS.map(x => x.id);
+const KART = require('./kart-server.js');
 
 const PORT = process.env.PORT || 3000;
 const HOST_KEY = String(process.env.HOST_KEY || '1225');
@@ -51,6 +53,7 @@ function fresh() {
   };
 }
 let S = fresh();
+let RACE = null;             // live kart race simulation (kept out of S: not serializable)
 const sockOf = {};           // pid -> socket.id
 let timers = [];
 let liveDirty = false;
@@ -123,14 +126,15 @@ function pub() {
   if (S.game) {
     const g = S.game;
     game = { id: g.id, key: g.key, startAt: g.startAt, endAt: g.endAt, participants: g.participants, doneCount: Object.keys(g.done).length };
+    if (g.drivers) { game.drivers = g.drivers; game.laps = g.laps; }
   }
   let quiz = null;
   if (S.quiz) {
     const z = S.quiz;
     const qd = z.i >= 0 && z.i < z.qs.length ? QUIZ[z.qs[z.i]] : null;
     quiz = {
-      key: z.key, i: z.i, len: z.qs.length, startAt: z.startAt, endAt: z.endAt,
-      q: qd ? { q: qd.q, o: qd.o } : null,
+      key: z.key, i: z.i, len: z.qs.length, startAt: z.startAt, endAt: z.endAt, topics: z.topics,
+      q: qd ? { q: qd.q, o: qd.o, t: qd.t } : null,
       answered: Object.keys(z.answers).length, participants: z.participants,
       reveal: S.phase === 'quiz-reveal' && qd ? { a: qd.a, counts: z.counts, pts: z.lastPts } : null,
       scores: z.scores
@@ -163,8 +167,14 @@ setInterval(() => {
 }, 250);
 
 /* ---------------- Game flow ---------------- */
+function stopRace() {
+  if (RACE) { RACE.stop(); RACE = null; }
+  io.in('kdrv').socketsLeave('kdrv');
+}
+
 function cancelActivity() {
   clearTimers();
+  stopRace();
   S.game = null; S.quiz = null; S.intro = null;
   if (S.lottery.spin && !S.lottery.spin.done) S.lottery.spin = null;
 }
@@ -177,18 +187,62 @@ function startGame(id) {
   const meta = GAME_BY_ID[id];
   const now = Date.now();
   const key = 'g' + now;
+  const intro = S.intro || {};
   S.game = { id, key, startAt: now + COUNTDOWN, endAt: now + COUNTDOWN + meta.duration, participants: activeParticipants(), scores: {}, done: {}, ended: false };
+  if (meta.special === 'kart') setupKart(S.game, intro.drivers || {}, meta);
   S.phase = 'countdown';
   S.intro = null;
   later(() => { if (S.game && S.game.key === key && S.phase === 'countdown') { S.phase = 'playing'; bc(); } }, COUNTDOWN);
   later(() => endGame(key), COUNTDOWN + meta.duration + GRACE);
 }
 
+/* ---------------- Kart race ---------------- */
+function setupKart(g, wanted, meta) {
+  stopRace();
+  const teams = [];
+  g.drivers = {};
+  g.laps = meta.laps || 2;
+  S.teams.forEach(tm => {
+    const members = g.participants.filter(pid => S.players[pid] && S.players[pid].teamId === tm.id);
+    if (!members.length) return;
+    let driver = wanted[tm.id];
+    if (!members.includes(driver)) driver = members[Math.floor(Math.random() * members.length)];
+    g.drivers[tm.id] = driver;
+    teams.push({ teamId: tm.id, driver, boosters: members.filter(pid => pid !== driver) });
+  });
+  const key = g.key;
+  RACE = KART.createRace({
+    io, key: g.key, startAt: g.startAt, maxEnd: g.endAt, laps: g.laps, teams,
+    connected: pid => !!(S.players[pid] && S.players[pid].connected),
+    name: pid => (S.players[pid] ? S.players[pid].name : ''),
+    onDone: () => endGame(key)
+  });
+  Object.values(g.drivers).forEach(pid => { const s = sockOf[pid] && io.sockets.sockets.get(sockOf[pid]); if (s) s.join('kdrv'); });
+}
+
+function computeKartRound(g) {
+  const res = RACE ? RACE.results() : [];
+  const scores = RACE ? RACE.scores() : {};
+  const results = res.map((r, i) => ({
+    teamId: r.teamId, avg: r.pct, time: r.finishMs || 0, rank: i + 1,
+    n: g.participants.filter(pid => S.players[pid] && S.players[pid].teamId === r.teamId).length,
+    points: RANK_POINTS[i] || 1
+  }));
+  const top = Object.entries(scores).filter(([pid]) => S.players[pid])
+    .map(([pid, score]) => ({ pid, name: S.players[pid].name, teamId: S.players[pid].teamId, score }))
+    .sort((a, b) => b.score - a.score).slice(0, 3);
+  const round = { key: g.key, gameId: g.id, results, top, scores, drivers: g.drivers, at: Date.now() };
+  S.rounds.push(round);
+  S.phase = 'result';
+  stopRace();
+}
+
 function endGame(key) {
   const g = S.game;
   if (!g || g.key !== key || g.ended) return;
   g.ended = true;
-  computeRound(g.id, g.key, g.scores, g.participants);
+  if (g.drivers) computeKartRound(g);
+  else computeRound(g.id, g.key, g.scores, g.participants);
   S.game = null;
   bc();
 }
@@ -201,14 +255,29 @@ function checkAllDone() {
   }
 }
 
-function startQuiz(count) {
+function cleanTopics(list) {
+  const arr = Array.isArray(list) ? list.filter(x => TOPIC_IDS.includes(x)) : [];
+  return [...new Set(arr)];
+}
+
+function startQuiz(count, topics) {
   const n = Math.max(3, Math.min(15, parseInt(count, 10) || 5));
-  let pool = QUIZ.map((_, i) => i).filter(i => !S.askedQuiz.includes(i));
-  if (pool.length < n) { S.askedQuiz = []; pool = QUIZ.map((_, i) => i); }
+  const tp = cleanTopics(topics);
+  const inTopic = i => !tp.length || tp.includes(QUIZ[i].t);
+  const all = QUIZ.map((_, i) => i).filter(inTopic);
+  let pool = all.filter(i => !S.askedQuiz.includes(i));
+  if (pool.length < n) {
+    // not enough fresh questions in these topics: reuse already-asked ones from the same topics
+    const fresh = pool.slice();
+    const old = all.filter(i => !fresh.includes(i));
+    for (let i = old.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [old[i], old[j]] = [old[j], old[i]]; }
+    pool = fresh.concat(old.slice(0, n - fresh.length));
+    S.askedQuiz = S.askedQuiz.filter(i => !all.includes(i));
+  }
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   const qs = pool.slice(0, n);
   S.askedQuiz.push(...qs);
-  S.quiz = { key: 'q' + Date.now(), qs, i: -1, scores: {}, answers: {}, counts: [0, 0, 0, 0], lastPts: {}, participants: activeParticipants(), startAt: 0, endAt: 0 };
+  S.quiz = { key: 'q' + Date.now(), qs, topics: tp, i: -1, scores: {}, answers: {}, counts: [0, 0, 0, 0], lastPts: {}, participants: activeParticipants(), startAt: 0, endAt: 0 };
   S.intro = null;
   S.phase = 'quiz-intro';
 }
@@ -266,6 +335,7 @@ function restore(snap) {
   s.phase = ['lobby', 'menu', 'leaderboard', 'final'].includes(snap.phase) ? snap.phase : 'menu';
   s.finalReveal = parseInt(snap.finalReveal, 10) || 0;
   clearTimers();
+  stopRace();
   S = s;
 }
 
@@ -316,8 +386,41 @@ function registerPlayer(socket) {
     p.connected = true;
     socket.data.pid = pid;
     sockOf[pid] = socket.id;
+    if (RACE && RACE.isDriver(pid)) socket.join('kdrv');
     ack(cb, { ok: true, teamId: p.teamId });
     bc();
+  });
+
+  /* kart race */
+  socket.on('kart:volunteer', (d, cb) => {
+    const p = me();
+    if (!p || !p.teamId || S.phase !== 'intro' || !S.intro || S.intro.id !== 'kart') return ack(cb, { ok: false });
+    const dr = S.intro.drivers;
+    if (d && d.on) {
+      const cur = dr[p.teamId];
+      if (cur && cur !== p.id && S.players[cur] && S.players[cur].connected) return ack(cb, { ok: false, err: 'taken' });
+      dr[p.teamId] = p.id;
+    } else if (dr[p.teamId] === p.id) delete dr[p.teamId];
+    ack(cb, { ok: true }); bc();
+  });
+  socket.on('kart:steer', d => {
+    const p = me();
+    if (RACE && p && d && S.game && d.key === S.game.key) RACE.steer(p.id, d.d);
+  });
+  socket.on('kart:hit', (d, cb) => {
+    const p = me();
+    if (!RACE || !p || !d || !S.game || d.key !== S.game.key) return ack(cb, { ok: false });
+    ack(cb, RACE.hit(p.id, d.q));
+  });
+  socket.on('kart:item', (d, cb) => {
+    const p = me();
+    if (!RACE || !p || !d || !S.game || d.key !== S.game.key) return ack(cb, { ok: false });
+    ack(cb, RACE.useItem(p.id));
+  });
+  socket.on('kart:me', (d, cb) => {
+    const p = me();
+    if (!RACE || !p || !d || !S.game || d.key !== S.game.key) return ack(cb, null);
+    ack(cb, RACE.me(p.id));
   });
 
   socket.on('pickTeam', (d, cb) => {
@@ -419,12 +522,14 @@ function registerHost(socket) {
     if (d.id !== 'quiz' && !GAME_BY_ID[d.id]) throw new Error('bad game');
     cancelActivity();
     S.intro = { id: d.id, count: d.id === 'quiz' ? Math.max(3, Math.min(15, parseInt(d.count, 10) || 5)) : 0 };
+    if (d.id === 'quiz') S.intro.topics = cleanTopics(d.topics);
+    if (d.id === 'kart') S.intro.drivers = {};
     S.phase = 'intro';
   });
 
   on('host:start', () => {
     if (S.phase !== 'intro' || !S.intro) throw new Error('bad phase');
-    if (S.intro.id === 'quiz') startQuiz(S.intro.count);
+    if (S.intro.id === 'quiz') startQuiz(S.intro.count, S.intro.topics);
     else startGame(S.intro.id);
   });
 

@@ -45,7 +45,20 @@
       danger: '초기화', resetAll: '전체 초기화', playersList: '참가자',
       confirmRemoveTeams: '줄어든 팀에 있던 {n}명은 팀 선택을 다시 해야 해요. 계속할까요?', confirmLotClear: '당첨 기록을 모두 지울까요?',
       confirmUndo: '마지막 라운드 점수를 취소할까요?', confirmKick: '이 참가자를 내보낼까요?',
-      confirmReset1: '모든 팀, 참가자, 점수를 초기화할까요?', confirmReset2: '정말요? 되돌릴 수 없어요.', restored: '이전 진행 상태를 복구했어요'
+      confirmReset1: '모든 팀, 참가자, 점수를 초기화할까요?', confirmReset2: '정말요? 되돌릴 수 없어요.', restored: '이전 진행 상태를 복구했어요',
+      // quiz topics
+      topics: '주제', topicsAll: '전체 주제', topicPick: '퀴즈 주제 고르기', topicHint: '고른 주제에서만 문제가 나와요. 아무것도 안 고르면 전체에서 나와요.',
+      selectAll: '모두 선택', selectNone: '모두 해제', done: '완료', topicQs: '{n}문제',
+      // kart
+      kDrive: '🏎 내가 운전할게요!', kUndrive: '운전 양보하기', kDriverIs: '🏎 운전자: {name}', kYouDrive: '🏎 내가 우리 팀 운전자!', kNoDriver: '아직 운전자가 없어요 (없으면 랜덤)',
+      kTaken: '다른 팀원이 이미 운전을 맡았어요', kDriversTitle: '팀별 운전자', kRandom: '🎲 랜덤', kBoosterRole: '나는 부스터 담당! 시작하면 타이밍 맞춰 터치하세요',
+      kLap: '랩', kPos: '{n}위', kTap: '초록 구간에서 터치!', kPerfect: 'PERFECT!', kGood: 'GOOD!', kMiss: 'MISS', kGauge: '팀 부스터', kCharge: '아이템 충전',
+      kUse: '터치해서 사용!', kBoost: '🔥 부스터 발동!', kFinish: '🏁 골인!', kSteerTip: '◀ ▶ 버튼을 꾹 눌러 조종!', kWall: '쾅! 벽 충돌', kSpin: '빙글빙글~', kSlow: '❄️ 눈덩이 맞음!',
+      kBlocked: '🛡 방패로 막았어요!', kWaitOthers: '다른 팀을 기다리는 중...', kLastCall: '종료까지 {s}초', kDriving: '운전 중', kSpeed: '속도',
+      item_turbo: '🚀 터보', item_banana: '🍌 바나나', item_snowball: '❄️ 눈덩이', item_shield: '🛡 방패',
+      itemd_turbo: '우리 카트 순간 가속', itemd_banana: '뒤에 바나나 설치', itemd_snowball: '바로 앞 팀 감속', itemd_shield: '공격 1회 방어',
+      kfBoost: '{team} 부스터 발동!', kfItem: '{who} ({team}) {item}!', kfSnow: '{team} ❄️ → {target}', kfSpin: '{team} 빙글!', kfFinish: '{team} {n}위 골인!', kfLap: '{team} 마지막 바퀴!', kfBlock: '{team} 방패 방어!',
+      kTime: '기록', kRan: '{p}% 주행', kDriver: '운전자', kBoostMvp: '부스터 MVP', kMyBoost: '내 부스트 점수', kTeamTime: '팀 기록'
     },
     en: {
       title: 'Year-End Team Games', offline: 'Offline', people: '', sec: 's', points: 'pts', pointsShort: ' pts',
@@ -89,7 +102,18 @@
       danger: 'Reset', resetAll: 'Reset everything', playersList: 'Players',
       confirmRemoveTeams: '{n} players were in removed teams and must pick again. Continue?', confirmLotClear: 'Clear all winners?',
       confirmUndo: 'Undo the last round scores?', confirmKick: 'Remove this player?',
-      confirmReset1: 'Reset all teams, players and scores?', confirmReset2: 'Are you sure? This cannot be undone.', restored: 'Previous session restored'
+      confirmReset1: 'Reset all teams, players and scores?', confirmReset2: 'Are you sure? This cannot be undone.', restored: 'Previous session restored',
+      topics: 'Topics', topicsAll: 'All topics', topicPick: 'Pick quiz topics', topicHint: 'Questions come only from the picked topics. Pick none for all topics.',
+      selectAll: 'Select all', selectNone: 'Clear', done: 'Done', topicQs: '{n} Qs',
+      kDrive: "🏎 I'll drive!", kUndrive: 'Let someone else drive', kDriverIs: '🏎 Driver: {name}', kYouDrive: "🏎 You're the team driver!", kNoDriver: 'No driver yet (random if none)',
+      kTaken: 'A teammate is already driving', kDriversTitle: 'Team drivers', kRandom: '🎲 Random', kBoosterRole: "You're a booster! Tap on the beat once it starts",
+      kLap: 'Lap', kPos: '#{n}', kTap: 'Tap in the green zone!', kPerfect: 'PERFECT!', kGood: 'GOOD!', kMiss: 'MISS', kGauge: 'Team booster', kCharge: 'Item charge',
+      kUse: 'Tap to use!', kBoost: '🔥 BOOST!', kFinish: '🏁 Finished!', kSteerTip: 'Hold ◀ ▶ to steer!', kWall: 'Bonk! Hit the wall', kSpin: 'Spinning~', kSlow: '❄️ Hit by a snowball!',
+      kBlocked: '🛡 Shield blocked it!', kWaitOthers: 'Waiting for other teams...', kLastCall: '{s}s left', kDriving: 'Driving', kSpeed: 'Speed',
+      item_turbo: '🚀 Turbo', item_banana: '🍌 Banana', item_snowball: '❄️ Snowball', item_shield: '🛡 Shield',
+      itemd_turbo: 'Speed burst for your kart', itemd_banana: 'Drop a banana behind', itemd_snowball: 'Slow the team just ahead', itemd_shield: 'Blocks one attack',
+      kfBoost: '{team} BOOST!', kfItem: '{who} ({team}) {item}!', kfSnow: '{team} ❄️ → {target}', kfSpin: '{team} spun out!', kfFinish: '{team} finished #{n}!', kfLap: '{team} final lap!', kfBlock: '{team} blocked!',
+      kTime: 'Time', kRan: '{p}% done', kDriver: 'Driver', kBoostMvp: 'Booster MVP', kMyBoost: 'My boost points', kTeamTime: 'Team time'
     }
   };
 

@@ -90,7 +90,30 @@
         en: ["Look at Santa's hand and the order", 'Play to WIN / LOSE / DRAW as told!', 'Correct +1, wrong -1']
       },
       unit: { ko: '점', en: 'pts' }
+    },
+    {
+      // Team kart race: one driver per team steers, everyone else times taps to charge boosters and items
+      id: 'kart', emoji: '🏎️', duration: 150000, maxScore: 100000, special: 'kart', laps: 2,
+      name: { ko: '산타 카트 그랑프리', en: 'Santa Kart Grand Prix' },
+      howto: {
+        ko: ['팀마다 운전자 1명! 폰의 ◀ ▶ 를 눌러 커브를 돌아요', '나머지 팀원은 타이밍 맞춰 터치 → 팀 부스터 충전!', '잘 누르면 아이템 획득 🚀🍌❄️🛡 · 2바퀴 먼저 도는 팀 승리'],
+        en: ['One driver per team steers with ◀ ▶ on the phone', 'Teammates tap on the beat to charge the team booster!', 'Great taps earn items 🚀🍌❄️🛡 · First to finish 2 laps wins']
+      },
+      unit: { ko: '부스트', en: 'boost' }
     }
+  ];
+
+  const QUIZ_TOPICS = [
+    { id: 'food', emoji: '🍕', ko: '음식', en: 'Food' },
+    { id: 'movies', emoji: '🎬', ko: '영화', en: 'Movies' },
+    { id: 'people', emoji: '👤', ko: '인물', en: 'Famous People' },
+    { id: 'korea', emoji: '🇰🇷', ko: '한국', en: 'Korea' },
+    { id: 'xmas', emoji: '🎄', ko: '크리스마스·겨울', en: 'Christmas & Winter' },
+    { id: 'science', emoji: '🔬', ko: '과학', en: 'Science' },
+    { id: 'animals', emoji: '🐾', ko: '동물', en: 'Animals' },
+    { id: 'sports', emoji: '⚽', ko: '스포츠', en: 'Sports' },
+    { id: 'music', emoji: '🎵', ko: '음악', en: 'Music' },
+    { id: 'world', emoji: '🗺️', ko: '세계·지리', en: 'World & Geography' }
   ];
 
   const QUIZ_META = {
@@ -106,7 +129,7 @@
   // Round points by rank (1st, 2nd, ...)
   const RANK_POINTS = [10, 8, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1];
 
-  const api = { GAMES, QUIZ_META, RANK_POINTS };
+  const api = { GAMES, QUIZ_META, QUIZ_TOPICS, RANK_POINTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GAME_META = api;
 })(typeof window !== 'undefined' ? window : globalThis);

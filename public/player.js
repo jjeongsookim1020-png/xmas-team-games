@@ -65,6 +65,8 @@
     if (m && m.teamId) store.set('xg_team', m.teamId);
     render();
   });
+  socket.on('kart', d => { if (activeGame && activeGame.onKart) activeGame.onKart(d); });
+  socket.on('kart:fx', d => { if (activeGame && activeGame.onFx) activeGame.onFx(d); });
   socket.on('kicked', () => { store.del('xg_team'); store.del('xg_name'); myName = ''; screenKey = null; render(); });
   socket.on('reset', () => { store.del('xg_team'); store.del('xg_pid'); pid = genId(); store.set('xg_pid', pid); screenKey = null; celebrated = {}; join(); });
 
@@ -106,6 +108,7 @@
       case 'intro': return { key: 'intro' };
       case 'countdown':
       case 'playing':
+        if (ST.game && ST.game.drivers && ST.game.participants.includes(pid)) return { key: 'kart:' + ST.game.key, sticky: true };
         if (ST.game && ST.game.participants.includes(pid)) return { key: 'game:' + ST.game.key, sticky: true };
         return { key: 'spectate' };
       case 'quiz-intro': return { key: 'quizIntro' };
@@ -124,8 +127,9 @@
     if (d.key !== screenKey) {
       if (activeGame) { activeGame.destroy(); activeGame = null; }
       screenKey = d.key; lastHtml = '';
-      document.body.classList.toggle('in-game', d.key.startsWith('game:'));
+      document.body.classList.toggle('in-game', d.key.startsWith('game:') || d.key.startsWith('kart:'));
       if (d.key.startsWith('game:')) { snow.stop(); mountGame(); return; }
+      if (d.key.startsWith('kart:')) { snow.stop(); mountKart(); return; }
       snow.start();
       if (d.key.startsWith('quizQ:')) { mountQuizQ(); return; }
       if (d.sticky) { main.innerHTML = SCREENS[d.key](); afterRender(d.key); return; }
@@ -224,10 +228,21 @@
     },
     intro: () => {
       const meta = META[ST.intro.id];
+      let extra = '';
+      if (ST.intro.id === 'kart') {
+        const m = me();
+        const dpid = (ST.intro.drivers || {})[m.teamId];
+        const dp = dpid && ST.players.find(p => p.id === dpid);
+        if (dpid === pid) extra = `<div class="kv card mine"><div class="kv-title">${t('kYouDrive')}</div><button class="btn ghost small" data-act="kvol" data-on="0">${t('kUndrive')}</button></div>`;
+        else if (dp && dp.connected) extra = `<div class="kv card"><div class="kv-title">${t('kDriverIs', { name: esc(dp.name) })}</div><div class="muted small">${t('kBoosterRole')}</div></div>`;
+        else extra = `<div class="kv card"><div class="muted small">${t('kNoDriver')}</div><button class="btn big gold" data-act="kvol" data-on="1">${t('kDrive')}</button><div class="muted small">${t('kBoosterRole')}</div></div>`;
+      }
+      const myTm = ST.intro.id === 'kart' && team(me().teamId);
       return `<div class="screen center">
-        <div class="big-emoji pop">${meta.emoji}</div>
+        ${myTm ? `<img class="kart-pic pop" src="${KART_DRAW.icon(myTm.color, myTm.emoji)}" alt="">` : `<div class="big-emoji pop">${meta.emoji}</div>`}
         <h1 class="title">${esc(L(meta.name))}</h1>
         <div class="howto card">${L(meta.howto).map(s => `<div>• ${esc(s)}</div>`).join('')}</div>
+        ${extra}
         <p class="ready-pulse">${t('getReady')}</p>
       </div>`;
     },
@@ -256,6 +271,20 @@
       const m = me(); const meta = META[r.gameId];
       const mine = r.results.find(x => x.teamId === m.teamId);
       const myScore = r.scores[pid];
+      if (r.gameId === 'kart') {
+        const isDriver = r.drivers && r.drivers[m.teamId] === pid;
+        return `<div class="screen center">
+          <div class="muted">${esc(L(meta.name))}</div>
+          <div class="big-emoji pop">${mine ? (mine.rank === 1 ? '🏆' : mine.rank === 2 ? '🥈' : mine.rank === 3 ? '🥉' : '🏁') : '🏁'}</div>
+          <h1 class="title">${mine ? t('roundRank', { n: mine.rank }) : '-'}</h1>
+          ${mine ? `<div class="pts-pop">+${mine.points} ${t('points')}</div>` : ''}
+          <div class="card stat-card">
+            ${mine ? `<div><span class="muted">${t('kTeamTime')}</span> <b>${mine.time ? KART_DRAW.fmtTime(mine.time) : t('kRan', { p: fmt(mine.avg) })}</b></div>` : ''}
+            ${isDriver ? `<div><b>🏎 ${t('kDriver')}</b></div>` : myScore != null ? `<div><span class="muted">${t('kMyBoost')}</span> <b>${fmt(myScore)}</b></div>` : ''}
+            ${r.top[0] ? `<div><span class="muted">${t('kBoostMvp')}</span> <b>👑 ${esc(r.top[0].name)} (${fmt(r.top[0].score)})</b></div>` : ''}
+          </div>
+        </div>`;
+      }
       return `<div class="screen center">
         <div class="muted">${esc(L(meta.name))}</div>
         <div class="big-emoji pop">${mine ? (mine.rank === 1 ? '🏆' : mine.rank === 2 ? '🥈' : mine.rank === 3 ? '🥉' : '🎄') : '🎄'}</div>
@@ -380,6 +409,15 @@
     };
   }
 
+  /* ---------------- Kart race ---------------- */
+  function mountKart() {
+    const m = me();
+    activeGame = KART_PLAYER.mount({
+      main, game: ST.game, pid, myTeam: m && m.teamId, team, t, L, esc, now, socket, meta: META.kart,
+      players: () => (ST ? ST.players : [])
+    });
+  }
+
   /* ---------------- Quiz question ---------------- */
   let quizTimer = 0;
   function mountQuizQ() {
@@ -423,7 +461,7 @@
     const act = b.dataset.act;
     if (act === 'lang') {
       I18N.set(I18N.lang === 'ko' ? 'en' : 'ko');
-      if (!(screenKey && screenKey.startsWith('game:'))) screenKey = null; // never restart a running game
+      if (!(screenKey && (screenKey.startsWith('game:') || screenKey.startsWith('kart:')))) screenKey = null; // never restart a running game
       render();
     }
     else if (act === 'sfx') { SFX.setSfx(!SFX.sfxOn); store.set('xg_sfx', SFX.sfxOn ? '1' : '0'); renderTop(); }
@@ -434,6 +472,12 @@
       });
     }
     else if (act === 'leave') socket.emit('leaveTeam', {}, () => { store.del('xg_team'); });
+    else if (act === 'kvol') {
+      socket.emit('kart:volunteer', { on: b.dataset.on === '1' }, res => {
+        if (res && res.ok) SFX.play(b.dataset.on === '1' ? 'bonus' : 'pop');
+        else if (res && res.err === 'taken') alert(t('kTaken'));
+      });
+    }
     else if (act === 'answer') {
       const z = ST.quiz; if (!z || quizLocal.choice != null) return;
       const c = +b.dataset.c;

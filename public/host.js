@@ -1,9 +1,11 @@
 /* Host (big screen) client */
 (function () {
-  const { GAMES, QUIZ_META } = window.GAME_META;
+  const { GAMES, QUIZ_META, QUIZ_TOPICS } = window.GAME_META;
   const META = Object.fromEntries(GAMES.map(g => [g.id, g]));
   META.quiz = QUIZ_META;
   const ORDER = ['tap', 'numbers', 'rps', 'stop10', 'oddcolor', 'whack', 'bomb', 'reaction', 'memory', 'tower'];
+  const NEXT_ORDER = ORDER.concat(['kart']);
+  const TOPIC_BY_ID = Object.fromEntries(QUIZ_TOPICS.map(x => [x.id, x]));
   const COLORS = ['#e63946', '#2a9d8f', '#f4a261', '#4895ef', '#9b5de5', '#06d6a0', '#ff70a6', '#ffd166', '#8ac926', '#ff924c', '#00bbf9', '#c77dff'];
   const t = I18N.t, L = I18N.L;
   const other = o => (o && (I18N.lang === 'ko' ? o.en : o.ko)) || '';
@@ -21,6 +23,9 @@
   const now = () => Date.now() + offset;
   let showSetup = false, draft = null, stageKey = null, lastHtml = '';
   let quizCount = 5;
+  let quizTopics = (() => { try { return (JSON.parse(store.get('xg_quiz_topics') || '[]') || []).filter(id => TOPIC_BY_ID[id]); } catch (e) { return []; } })();
+  let topicsOpen = false;
+  let kartView = null;
   let restoreChecked = false;
   let prevPlayerCount = -1;
   let stageTimers = [];
@@ -67,6 +72,8 @@
     socket.on('disconnect', () => renderBar());
     socket.on('state', onState);
     socket.on('live', d => { if (ST && ST.game && d.key === ST.game.key) { live = d; updateRaceLive(); } });
+    socket.on('kart', d => { if (kartView) kartView.onKart(d); });
+    socket.on('kart:fx', d => { if (kartView) kartView.onFx(d); });
   }
 
   async function syncClock() {
@@ -155,7 +162,26 @@
     return list;
   }
   function playedCount(id) { return ST.rounds.filter(r => r.gameId === id).length; }
-  function nextGame() { return ORDER.find(id => !playedCount(id)) || null; }
+  function nextGame() { return NEXT_ORDER.find(id => !playedCount(id)) || null; }
+  function topicChips(list) {
+    if (!list || !list.length) return `<span class="tchip all">🌐 ${t('topicsAll')}</span>`;
+    return list.map(id => TOPIC_BY_ID[id]).filter(Boolean).map(x => `<span class="tchip">${x.emoji} ${esc(L(x))}</span>`).join('');
+  }
+  function topicsLabel() {
+    if (!quizTopics.length) return t('topicsAll');
+    const names = quizTopics.map(id => TOPIC_BY_ID[id]).filter(Boolean);
+    return names.length <= 2 ? names.map(x => x.emoji + ' ' + L(x)).join(', ') : names.map(x => x.emoji).join(' ');
+  }
+  function renderTopics() {
+    openModal(`<div class="modal-box topics card">
+      <div class="row"><h2 class="grow">🏷 ${t('topicPick')}</h2><button class="btn ghost small" data-act="closeModal">✕</button></div>
+      <p class="muted">${t('topicHint')}</p>
+      <div class="topic-grid">${QUIZ_TOPICS.map(x => `<button class="topic ${quizTopics.includes(x.id) ? 'on' : ''}" data-act="topic" data-id="${x.id}"><span class="te">${x.emoji}</span><span>${esc(L(x))}</span></button>`).join('')}</div>
+      <div class="row right"><button class="btn ghost small" data-act="topicAll">${t('selectAll')}</button><button class="btn ghost small" data-act="topicNone">${t('selectNone')}</button><button class="btn green" data-act="closeModal">✓ ${t('done')}</button></div>
+    </div>`);
+    topicsOpen = true;
+  }
+  function saveTopics() { store.set('xg_quiz_topics', JSON.stringify(quizTopics)); }
   function medal(r) { return r === 1 ? '🥇' : r === 2 ? '🥈' : r === 3 ? '🥉' : r; }
 
   /* ---------------- Top bar & footer ---------------- */
@@ -215,7 +241,7 @@
     let key, sticky = false;
     if (showSetup || ST.phase === 'setup') { key = 'setup'; sticky = true; }
     else switch (ST.phase) {
-      case 'countdown': case 'playing': key = 'race:' + (ST.game && ST.game.key); sticky = true; break;
+      case 'countdown': case 'playing': key = (ST.game && ST.game.drivers ? 'kart:' : 'race:') + (ST.game && ST.game.key); sticky = true; break;
       case 'quiz-q': key = 'qq:' + ST.quiz.key + ':' + ST.quiz.i; sticky = true; break;
       case 'lottery': key = 'lottery'; sticky = true; break;
       default: key = ST.phase;
@@ -223,6 +249,7 @@
     const base = key.split(':')[0];
     if (key !== stageKey) {
       stageTimers.forEach(clearInterval); stageTimers = [];
+      if (kartView) { kartView.destroy(); kartView = null; }
       stageKey = key; lastHtml = '';
       if (sticky) { MOUNT[base](); renderFoot(); return; }
     } else if (sticky) {
@@ -267,6 +294,7 @@
       </button>`;
     }).join('');
     const qn = playedCount('quiz');
+    const kn = playedCount('kart'), km = META.kart;
     return `<div class="menu">
       <div class="menu-main">
         <h1 class="stage-title">🎮 ${t('menuTitle')}</h1>
@@ -274,10 +302,14 @@
         <div class="special-row">
           <div class="g-card quiz-card ${qn ? 'played' : ''}">
             ${qn ? `<span class="g-done">✓${qn > 1 ? '×' + qn : ''}</span>` : ''}
-            <span class="g-emoji">❓</span><span class="g-name">${esc(L(QUIZ_META.name))}</span>
-            <span class="qc-row">${[5, 7, 10].map(n => `<button class="qc ${quizCount === n ? 'on' : ''}" data-act="qcount" data-n="${n}">${n}${t('qUnit')}</button>`).join('')}</span>
-            <button class="btn small gold" data-act="select" data-id="quiz">${t('startQuiz')}</button>
+            <span class="g-name qz-name"><span class="qz-e">❓</span> ${esc(L(QUIZ_META.name))}</span>
+            <button class="qtopic" data-act="topics" title="${t('topicPick')}">🏷 ${t('topics')}: ${esc(topicsLabel())}</button>
+            <span class="qc-row">${[5, 7, 10].map(n => `<button class="qc ${quizCount === n ? 'on' : ''}" data-act="qcount" data-n="${n}">${n}</button>`).join('')}<button class="btn small gold" data-act="select" data-id="quiz">▶ ${t('startQuiz')}</button></span>
           </div>
+          <button class="g-card kart-card ${kn ? 'played' : ''}" data-act="select" data-id="kart">
+            <span class="g-num">11</span>${kn ? `<span class="g-done">✓${kn > 1 ? '×' + kn : ''}</span>` : ''}
+            <img class="kart-icon" src="${KART_DRAW.icon()}" alt=""><span class="g-name">${esc(L(km.name))}</span><span class="g-dur">🏁 ${km.laps} ${t('kLap')}</span>
+          </button>
           ${ST.lotteryEnabled ? `<button class="g-card lot-card" data-act="goto" data-p="lottery"><span class="g-emoji">🎁</span><span class="g-name">${t('lotTitle')}</span></button>` : ''}
           <button class="g-card" data-act="goto" data-p="leaderboard"><span class="g-emoji">📊</span><span class="g-name">${t('leaderboard')}</span></button>
           <button class="g-card final-card" data-act="goto" data-p="final"><span class="g-emoji">👑</span><span class="g-name">${t('finalCeremony')}</span></button>
@@ -291,7 +323,7 @@
     </div>`;
   };
 
-  function introHtml(meta, extra) {
+  function introHtml(meta, extra, after) {
     const ready = ST.players.filter(p => p.teamId && p.connected).length;
     return `<div class="intro">
       <div class="intro-emoji pop">${meta.emoji}</div>
@@ -299,6 +331,7 @@
       <div class="intro-sub">${esc(other(meta.name))}</div>
       <div class="intro-how card">${L(meta.howto).map(s => `<div>• ${esc(s)}</div>`).join('')}</div>
       <div class="intro-meta">${extra || ''}<span>👥 ${t('readyPlayers', { n: ready })}</span></div>
+      ${after || ''}
       ${ready ? '' : `<div class="warn">${t('noPlayers')}</div>`}
     </div>`;
   }
@@ -306,25 +339,47 @@
     const id = ST.intro && ST.intro.id;
     if (!id) return VIEWS.menu();
     const meta = META[id];
+    if (id === 'kart') return kartIntroHtml(meta);
     const extra = id === 'quiz' ? `<span>❓ ${ST.intro.count}${t('qUnit')}</span>` : `<span>⏱ ${Math.round(meta.duration / 1000)}${t('sec')}</span>`;
-    return introHtml(meta, extra);
+    return introHtml(meta, extra, id === 'quiz' ? `<div class="intro-topics">${topicChips(ST.intro.topics)}</div>` : '');
   };
-  VIEWS['quiz-intro'] = () => introHtml(QUIZ_META, `<span>❓ ${ST.quiz ? ST.quiz.len : ''}${t('qUnit')}</span>`);
+  VIEWS['quiz-intro'] = () => introHtml(QUIZ_META, `<span>❓ ${ST.quiz ? ST.quiz.len : ''}${t('qUnit')}</span>`, `<div class="intro-topics">${topicChips(ST.quiz && ST.quiz.topics)}</div>`);
+  function kartIntroHtml(meta) {
+    const dr = ST.intro.drivers || {};
+    const teams = ST.teams.filter(x => ST.players.some(p => p.teamId === x.id && p.connected));
+    const ready = ST.players.filter(p => p.teamId && p.connected).length;
+    return `<div class="intro kart-intro">
+      <div class="ki-top"><img class="ki-icon pop" src="${KART_DRAW.icon()}" alt=""><div><h1 class="intro-title">${esc(L(meta.name))}</h1><div class="intro-sub">${esc(other(meta.name))}</div></div></div>
+      <div class="intro-how card">${L(meta.howto).map(s => `<div>• ${esc(s)}</div>`).join('')}</div>
+      <div class="ki-drivers">${teams.map(x => {
+        const p = dr[x.id] && ST.players.find(q => q.id === dr[x.id]);
+        return `<div class="ki-d ${p ? 'set' : ''}" style="--tc:${x.color}"><span class="ki-e">${x.emoji}</span><span class="ki-n">${esc(L(x.name))}</span><b>${p ? '🏎 ' + esc(p.name) : t('kRandom')}</b></div>`;
+      }).join('')}</div>
+      <div class="intro-meta"><span>🏁 ${meta.laps} ${t('kLap')}</span><span>👥 ${t('readyPlayers', { n: ready })}</span></div>
+      ${ready ? '' : `<div class="warn">${t('noPlayers')}</div>`}
+    </div>`;
+  }
 
   VIEWS.result = () => {
     const r = ST.rounds[ST.rounds.length - 1];
     if (!r) return VIEWS.menu();
     const meta = META[r.gameId];
+    const isKart = r.gameId === 'kart';
+    const pn = pid => { const p = ST.players.find(q => q.id === pid); return p ? p.name : ''; };
     return `<div class="result">
       <h1 class="stage-title">${meta.emoji} ${esc(L(meta.name))} · ${t('roundResult')}</h1>
       <div class="res-wrap">
         <div class="res-table">${r.results.map((x, i) => {
           const tm = team(x.teamId); if (!tm) return '';
+          const mid = isKart
+            ? `<span class="res-avg">${x.time ? `🏁 <b>${KART_DRAW.fmtTime(x.time)}</b>` : `<b>${t('kRan', { p: fmt(x.avg) })}</b>`}</span>`
+            : `<span class="res-avg">${t('avg')} <b>${fmt(x.avg)}</b> ${esc(L(meta.unit))}</span>`;
+          const drv = isKart && r.drivers && r.drivers[x.teamId] ? `<small class="res-drv">🏎 ${esc(pn(r.drivers[x.teamId]))}</small>` : '';
           return `<div class="res-row pop ${x.rank === 1 ? 'first' : ''}" style="--tc:${tm.color};animation-delay:${(r.results.length - 1 - i) * 0.18}s">
-            <span class="res-rank">${medal(x.rank)}</span><span class="res-name">${tm.emoji} ${esc(L(tm.name))}</span>
-            <span class="res-avg">${t('avg')} <b>${fmt(x.avg)}</b> ${esc(L(meta.unit))}</span><span class="res-pts">+${x.points}</span></div>`;
+            <span class="res-rank">${medal(x.rank)}</span><span class="res-name">${tm.emoji} ${esc(L(tm.name))} ${drv}</span>
+            ${mid}<span class="res-pts">+${x.points}</span></div>`;
         }).join('') || `<div class="muted">${t('noResults')}</div>`}</div>
-        <div class="mvp card"><h3>👑 MVP</h3>${r.top.map((p, i) => {
+        <div class="mvp card"><h3>👑 ${isKart ? t('kBoostMvp') : 'MVP'}</h3>${r.top.map((p, i) => {
           const tm = team(p.teamId);
           return `<div class="mvp-row ${i === 0 ? 'first' : ''}"><span>${['🥇', '🥈', '🥉'][i]}</span><span class="mvp-name">${esc(p.name)}</span><span class="muted">${tm ? tm.emoji : ''}</span><b>${fmt(p.score)}</b></div>`;
         }).join('')}</div>
@@ -363,7 +418,7 @@
     const z = ST.quiz; const q = z.q;
     const total = reveal ? reveal.counts.reduce((a, b) => a + b, 0) : 0;
     return `<div class="qz ${reveal ? 'reveal' : ''}">
-      <div class="qz-top"><span class="qz-num">Q${z.i + 1} / ${z.len}</span><span class="qz-ans" id="qzAns">${reveal ? t('correctCount', { n: reveal.counts[reveal.a] || 0, m: total }) : ''}</span><span class="qz-timer" id="qzT"></span></div>
+      <div class="qz-top"><span class="qz-num">Q${z.i + 1} / ${z.len}${q.t && TOPIC_BY_ID[q.t] ? ` <span class="tchip">${TOPIC_BY_ID[q.t].emoji} ${esc(L(TOPIC_BY_ID[q.t]))}</span>` : ''}</span><span class="qz-ans" id="qzAns">${reveal ? t('correctCount', { n: reveal.counts[reveal.a] || 0, m: total }) : ''}</span><span class="qz-timer" id="qzT"></span></div>
       <div class="qz-q">${esc(L(q.q))}<div class="qz-sub">${esc(other(q.q))}</div></div>
       <div class="qz-opts">${q.o.map((o, k) => {
         const cls = reveal ? (k === reveal.a ? 'correct' : 'wrong') : '';
@@ -525,6 +580,14 @@
     });
   }
 
+  /* Kart race */
+  MOUNT.kart = () => {
+    kartView = KART_HOST.mount({
+      stage, game: ST.game, team, t, L, esc, now, meta: META.kart, players: () => (ST ? ST.players : [])
+    });
+  };
+  UPDATE.kart = () => { };
+
   /* Quiz question */
   let qqLastSec = null;
   MOUNT.qq = () => {
@@ -680,7 +743,10 @@
 
   /* ---------------- Admin modal ---------------- */
   function openModal(html) { modal.innerHTML = html; modal.classList.remove('hidden'); }
-  function closeModal() { modal.classList.add('hidden'); modal.innerHTML = ''; adminOpen = false; }
+  function closeModal() {
+    modal.classList.add('hidden'); modal.innerHTML = ''; adminOpen = false;
+    if (topicsOpen) { topicsOpen = false; if (ST && ST.phase === 'menu') { lastHtml = ''; render(); } }
+  }
   function renderAdmin() {
     const last = ST.rounds[ST.rounds.length - 1];
     openModal(`<div class="modal-box admin card">
@@ -728,7 +794,7 @@
   }
 
   /* ---------------- Actions ---------------- */
-  function selectGame(id) { return H('host:select', { id, count: id === 'quiz' ? quizCount : 0 }); }
+  function selectGame(id) { return H('host:select', { id, count: id === 'quiz' ? quizCount : 0, topics: id === 'quiz' ? quizTopics : undefined }); }
 
   document.addEventListener('click', async e => {
     SFX.unlock(); BGM.resumeIfNeeded();
@@ -751,6 +817,14 @@
       case 'goto': if (adminOpen) closeModal(); H('host:goto', { phase: b.dataset.p }); break;
       case 'select': selectGame(b.dataset.id); break;
       case 'qcount': e.stopPropagation(); quizCount = +b.dataset.n; render(); break;
+      case 'topics': renderTopics(); break;
+      case 'topic': {
+        const id = b.dataset.id;
+        quizTopics = quizTopics.includes(id) ? quizTopics.filter(x => x !== id) : quizTopics.concat([id]);
+        saveTopics(); b.classList.toggle('on', quizTopics.includes(id)); SFX.play('tap'); break;
+      }
+      case 'topicAll': quizTopics = QUIZ_TOPICS.map(x => x.id); saveTopics(); renderTopics(); break;
+      case 'topicNone': quizTopics = []; saveTopics(); renderTopics(); break;
       case 'endNow': H('host:endNow'); break;
       case 'finalPrev': H('host:finalPrev').then(() => { lastFinalReveal = ST.finalReveal; }); break;
       // setup
