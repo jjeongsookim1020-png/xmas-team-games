@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: xmas-team-games
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: HOST_KEY
+        sync: false
